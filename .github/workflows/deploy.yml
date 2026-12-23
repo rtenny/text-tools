@@ -93,6 +93,15 @@ jobs:
           EOF
           chmod 600 ~/.ssh/config
 
+          # Clean up DEPLOY_PATH for the later steps: drop spaces and line breaks pasted into the
+          # secret, a trailing slash, and a leading ~/ (paths are relative to the home folder anyway,
+          # and ~ is not expanded inside the quotes of the remote commands).
+          path=$(printf '%s' "$DEPLOY_PATH" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          path=${path#\~/}
+          [ "$path" = "~" ] && path=.
+          path=${path%/}
+          echo "DEPLOY_PATH=${path:-.}" >> "$GITHUB_ENV"
+
       # Only the folders and files named here are uploaded. .env and writable/ (uploads, sessions,
       # logs) exist only on the server and are never touched.
       # --checksum: the build gives files new timestamps; only files whose content changed are sent.
@@ -102,9 +111,16 @@ jobs:
           TARGET="live:$DEPLOY_PATH"
           OPTIONS=(-rlz --checksum --delay-updates --stats --chmod=D755,F644 --exclude=.gitkeep)
 
-          # Stop if DEPLOY_PATH is not this app, because the next step deletes files
-          ssh live "test -f '$DEPLOY_PATH/app/Models/ProjectModel.php' && test -f '$DEPLOY_PATH/.env'" \
-            || { echo "::error::Could not log in, or DEPLOY_PATH is not the text-tools folder"; exit 1; }
+          # Stop if DEPLOY_PATH is not this app, because the next step deletes files.
+          # Each check has its own message, so the log says what is wrong.
+          ssh live true \
+            || { echo "::error::SSH login failed: check SSH_HOST, SSH_USER, SSH_PORT, SSH_PRIVATE_KEY and SSH_KNOWN_HOSTS (see the ssh message above)"; exit 1; }
+          ssh live "test -d '$DEPLOY_PATH'" \
+            || { echo "::error::DEPLOY_PATH is not a folder on the server. Home folder: $(ssh live pwd). Give the path as shown by pwd in cPanel Terminal, or relative to the home folder."; exit 1; }
+          ssh live "test -f '$DEPLOY_PATH/app/Models/ProjectModel.php'" \
+            || { echo "::error::DEPLOY_PATH has no app/Models/ProjectModel.php. It contains:"; ssh live "ls -A '$DEPLOY_PATH'"; exit 1; }
+          ssh live "test -f '$DEPLOY_PATH/.env'" \
+            || { echo "::error::DEPLOY_PATH has no .env file. Create it on the server before deploying."; exit 1; }
 
           # app/ and vendor/ hold nothing but our code: files removed from the project are removed there too
           rsync "${OPTIONS[@]}" --delete-delay app vendor "$TARGET/"
