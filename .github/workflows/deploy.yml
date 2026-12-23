@@ -119,8 +119,10 @@ jobs:
             || { echo "::error::DEPLOY_PATH is not a folder on the server. Home folder: $(ssh live pwd). Give the path as shown by pwd in cPanel Terminal, or relative to the home folder."; exit 1; }
           ssh live "test -f '$DEPLOY_PATH/app/Models/ProjectModel.php'" \
             || { echo "::error::DEPLOY_PATH has no app/Models/ProjectModel.php. It contains:"; ssh live "ls -A '$DEPLOY_PATH'"; exit 1; }
-          ssh live "test -f '$DEPLOY_PATH/.env'" \
-            || { echo "::error::DEPLOY_PATH has no .env file. Create it on the server before deploying."; exit 1; }
+          # app/Config/Paths.php uses the .env two levels above the project (/home/<user>/.env on cPanel,
+          # outside public_html) if there is one, otherwise the one in the project folder.
+          ssh live "test -f '$DEPLOY_PATH/../../.env' || test -f '$DEPLOY_PATH/.env'" \
+            || { echo "::error::No .env file, neither two levels above DEPLOY_PATH (the home folder) nor in DEPLOY_PATH. Create one on the server before deploying."; exit 1; }
 
           # app/ and vendor/ hold nothing but our code: files removed from the project are removed there too
           rsync "${OPTIONS[@]}" --delete-delay app vendor "$TARGET/"
