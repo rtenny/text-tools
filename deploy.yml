@@ -1,0 +1,133 @@
+name: Deploy to Live Server
+
+# A push to main builds the app and uploads it to the server with rsync over SSH.
+# Can also be started by hand (Actions tab, Run workflow).
+#
+# Required GitHub secrets (Settings, Secrets and variables, Actions):
+#   SSH_HOST         server host name, exactly as it appears in SSH_KNOWN_HOSTS (no subdomain)
+#   SSH_USER         cPanel username
+#   SSH_PRIVATE_KEY  private half of the deploy key (the public half is authorized in cPanel, SSH Access)
+#   SSH_KNOWN_HOSTS  the server's host key lines (ssh-keygen -F <host> on a PC that has logged in)
+#   DEPLOY_PATH      project folder on the server (the one that contains app/ and public/, not public/ itself)
+# Optional secret:
+#   SSH_PORT         defaults to 22
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# Never run two deployments at the same time.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+      # PHP on the server, for the migrations. Same version as the site (and as "Set up PHP" below).
+      SERVER_PHP: /opt/cpanel/ea-php83/root/usr/bin/php
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Keep this at the PHP version the live server runs.
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: intl, mbstring, mysqli
+          tools: composer
+
+      - name: Install PHP dependencies (no dev)
+        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build CSS and copy vendor assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prepare SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_PATH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::GitHub secret $name is not set"
+              exit 1
+            fi
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          # "live" is the server. All steps share one connection (ControlMaster), because the
+          # server's firewall may block GitHub when it connects several times in a row.
+          cat > ~/.ssh/config <<EOF
+          Host live
+            HostName $SSH_HOST
+            User $SSH_USER
+            Port $SSH_PORT
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 30
+            ServerAliveInterval 15
+            ControlMaster auto
+            ControlPath ~/.ssh/live.sock
+            ControlPersist 10m
+          EOF
+          chmod 600 ~/.ssh/config
+
+      # Only the folders and files named here are uploaded. .env and writable/ (uploads, sessions,
+      # logs) exist only on the server and are never touched.
+      # --checksum: the build gives files new timestamps; only files whose content changed are sent.
+      # --delay-updates: upload everything first, then swap the files in together at the end.
+      - name: Upload with rsync
+        run: |
+          TARGET="live:$DEPLOY_PATH"
+          OPTIONS=(-rlz --checksum --delay-updates --stats --chmod=D755,F644 --exclude=.gitkeep)
+
+          # Stop if DEPLOY_PATH is not this app, because the next step deletes files
+          ssh live "test -f '$DEPLOY_PATH/app/Models/IssueModel.php' && test -f '$DEPLOY_PATH/.env'" \
+            || { echo "::error::Could not log in, or DEPLOY_PATH is not the issue tracker folder"; exit 1; }
+
+          # app/ and vendor/ hold nothing but our code: files removed from the project are removed there too
+          rsync "${OPTIONS[@]}" --delete-delay app vendor "$TARGET/"
+
+          # No delete in public/: the server keeps .well-known and cgi-bin there.
+          # .htaccess is left alone because cPanel stores the site's PHP version in it.
+          rsync "${OPTIONS[@]}" --exclude=/public/.htaccess public "$TARGET/"
+
+          rsync "${OPTIONS[@]}" composer.json composer.lock preload.php spark LICENSE "$TARGET/"
+
+      # spark reports success even when a migration fails, so check what it printed
+      - name: Run database migrations
+        timeout-minutes: 3
+        run: |
+          output=$(ssh live "cd '$DEPLOY_PATH' && $SERVER_PHP spark migrate --all --no-header")
+          echo "$output"
+          if ! grep -q 'Migrations complete' <<< "$output" || grep -q 'Migration failed!' <<< "$output"; then
+            echo "::error::The database migrations failed, see the output above"
+            exit 1
+          fi
