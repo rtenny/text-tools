@@ -1,176 +1,46 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code when working in this repository.
 
-## Project Overview
+## Project
 
-This is a CodeIgniter 4 application for text-tools, specifically focused on property description generation using the Anthropic Claude API. The application is located in the `public_html/` directory.
+CodeIgniter 4 application ("Property Text Tools") that generates, rewrites and translates property texts and image alt texts with the Anthropic Claude API. The app lives in `public_html/`; run all commands from there.
 
-## Requirements
+- PHP 8.2+ (live server and deploy build: 8.4, local is newer), extensions: intl, mbstring, curl, mysqli
+- The framework comes from Composer: `vendor/codeigniter4/framework` (see `app/Config/Paths.php`). Never edit `vendor/`.
 
-- PHP 8.2 or higher
-- Required extensions: intl, mbstring, json
-- Optional: mysqlnd (for MySQL), libcurl (for HTTP requests)
+## Local development site
 
-## Directory Structure
+- URL: http://text-tools.local/login (served by the local web server, not `php spark serve`)
+- `/` redirects to `/login`; the tools require a logged-in user (filters `auth` and `tenant`)
+- Local config is in `public_html/.env` (copy from `env`); it holds the database credentials and `ANTHROPIC_API_KEY`
+- Errors are logged to `public_html/writable/logs/log-YYYY-MM-DD.log`
 
-The CodeIgniter 4 application lives in `public_html/`:
+To check a change, open the page on http://text-tools.local and check the log. `php spark routes` lists all routes with their filters.
 
-- `public_html/app/` - Application code (Controllers, Models, Views, Config)
-- `public_html/public/` - Web root (index.php, assets)
-- `public_html/writable/` - Writable directories (cache, logs, session, uploads)
-- `public_html/system/` - CodeIgniter 4 framework files (don't modify)
-- `public_html/tests/` - PHPUnit tests
+## Testing
 
-Key application directories:
-- `app/Controllers/` - Request handlers
-- `app/Models/` - Database models
-- `app/Views/` - View templates
-- `app/Config/` - Configuration files
-- `app/Database/Migrations/` - Database migrations
-- `app/Database/Seeds/` - Database seeders
+PHPUnit is not installed (`composer.json` has no `require-dev`), and `tests/` holds only the CodeIgniter example tests. `composer test` picks up an outdated global PHPUnit from XAMPP and fails. To add real tests, first run `composer require --dev phpunit/phpunit`.
 
-## Common Commands
-
-All commands should be run from the `public_html/` directory.
-
-### Spark CLI (CodeIgniter's command-line tool)
+## Common commands
 
 ```bash
 cd public_html
-php spark list                    # List all available commands
-php spark help <command>          # Get help for a specific command
+php spark routes            # routes and their filters
+php spark migrate           # run pending migrations
+php spark migrate:status
+php spark cache:clear
+composer update codeigniter4/framework   # framework update; then compare app/Config with vendor/codeigniter4/framework/app
 ```
 
-### Development Server
+## Code layout
 
-```bash
-cd public_html
-php spark serve                   # Start dev server at localhost:8080
-php spark serve --host=0.0.0.0 --port=8081  # Custom host/port
-```
+- `app/Controllers/` (tools in `app/Controllers/Tools/`), `app/Models/`, `app/Views/`
+- `app/Services/`: service classes (e.g. `PasswordResetService`)
+- `app/Filters/`: auth, tenant, admin, superadmin; registered in `app/Config/Filters.php`
+- `app/Database/Migrations/`: schema (projects, users, password resets, activity logs, towns, subscriptions)
+- Routes: `app/Config/Routes.php`
 
-### Database
+## Deployment
 
-```bash
-cd public_html
-php spark migrate                 # Run all pending migrations
-php spark migrate:rollback        # Rollback last migration batch
-php spark migrate:refresh         # Rollback all + re-run all migrations
-php spark migrate:status          # Check migration status
-php spark db:seed <SeederName>    # Run a specific seeder
-php spark db:create <database>    # Create a new database
-```
-
-### Cache Management
-
-```bash
-cd public_html
-php spark cache:clear             # Clear all caches
-php spark cache:info              # Show cache information
-```
-
-### Code Generation
-
-```bash
-cd public_html
-php spark make:controller <name>  # Create a new controller
-php spark make:model <name>       # Create a new model
-php spark make:migration <name>   # Create a new migration
-php spark make:seeder <name>      # Create a new seeder
-php spark make:filter <name>      # Create a new filter
-```
-
-### Testing
-
-```bash
-cd public_html
-composer test                     # Run all PHPUnit tests
-vendor/bin/phpunit                # Run PHPUnit directly
-vendor/bin/phpunit --filter <testName>  # Run specific test
-vendor/bin/phpunit --testsuite App      # Run specific test suite
-```
-
-### Routes and Configuration
-
-```bash
-cd public_html
-php spark routes                  # Display all registered routes
-php spark filter:check <route>    # Check filters for a specific route
-php spark config:check            # Verify configuration values
-php spark namespaces              # Verify namespace setup
-```
-
-### Production Optimization
-
-```bash
-cd public_html
-php spark optimize                # Optimize for production
-```
-
-## Architecture Notes
-
-### Configuration
-
-- Configuration files are in `app/Config/`
-- Environment-specific settings use `.env` file (copy from `env` template)
-- Routes are defined in `app/Config/Routes.php`
-- Database config in `app/Config/Database.php`
-
-### MVC Pattern
-
-- **Controllers** handle HTTP requests and return responses
-- **Models** interact with database tables
-- **Views** render HTML (located in `app/Views/`)
-- Use `BaseController` as parent for all controllers
-
-### Autoloading
-
-- PSR-4 autoloading configured in `composer.json`
-- Custom namespaces in `app/Config/Autoload.php`
-- Application namespace: `App\`
-- CodeIgniter namespace: `CodeIgniter\`
-
-### Request Flow
-
-1. Request hits `public/index.php`
-2. Routes defined in `app/Config/Routes.php` map URL to Controller
-3. Filters (defined in `app/Config/Filters.php`) can process before/after
-4. Controller method executes and returns response
-5. Response sent to client
-
-### Testing
-
-- Tests are in `public_html/tests/`
-- Configuration in `phpunit.xml.dist`
-- Extend `CodeIgniter\Test\CIUnitTestCase` for integration tests
-- Use `CodeIgniter\Test\FeatureTestTrait` for HTTP testing
-
-## Environment Setup
-
-1. Copy `env` to `.env` and configure:
-   - Set `CI_ENVIRONMENT` (development, production, testing)
-   - Configure database credentials
-   - Set base URL
-   - Add API keys (e.g., `ANTHROPIC_API_KEY`)
-
-2. Install dependencies:
-```bash
-cd public_html
-composer install
-```
-
-3. Set up database:
-```bash
-cd public_html
-php spark migrate
-php spark db:seed <SeederName>  # If seeders exist
-```
-
-## File Paths
-
-When working with files in this project:
-- Web root is `public_html/public/`
-- Application files are relative to `public_html/app/`
-- Use forward slashes for paths (GitBash on Windows)
-- Writable directories are in `public_html/writable/`
+Pushing to `main` deploys to the live server: `.github/workflows/deploy.yml` runs `composer install --no-dev`, uploads `app/`, `vendor/`, `public/` and the root files with rsync over SSH, then runs `spark migrate --all` on the server. `.env` and `writable/` exist only on the server and are never touched. Work happens on `develop`; `vendor/` is not in git, so a dependency change only needs the updated `composer.lock`.
