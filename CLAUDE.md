@@ -13,10 +13,17 @@ CodeIgniter 4 application ("Property Text Tools") that generates, rewrites and t
 
 - URL: http://text-tools.local/login (served by the local web server, not `php spark serve`)
 - `/` redirects to `/login`; the tools require a logged-in user (filters `auth` and `tenant`)
-- Local config is in `public_html/.env` (copy from `env`); it holds the database credentials and `ANTHROPIC_API_KEY`
+- Local config is in `public_html/.env` (copy from `env`); see "Configuration and API keys"
 - Errors are logged to `public_html/writable/logs/log-YYYY-MM-DD.log`
 
 To check a change, open the page on http://text-tools.local and check the log. `php spark routes` lists all routes with their filters.
+
+## Configuration and API keys
+
+- `.env` holds the database credentials, `app.baseURL` and `encryption.key`. The config files in `app/Config/` leave these empty.
+- `app/Config/Paths.php` first looks for a `.env` two levels above the project folder and uses it if found, otherwise the one in the project folder. On the live server it is in the cPanel home folder (`/home/<user>/.env`), outside `public_html`; locally it is `public_html/.env`. The deploy never touches it.
+- There is no global AI API key. Each client (a project, the tenant) has its own API key, entered by a superadmin in `Superadmin/ProjectsController` and stored encrypted in `projects.api_key`. `app/Libraries/AIService/AIServiceFactory.php` decrypts it per request (via `app/Libraries/EncryptionService.php`), and the project's `default_ai_provider` picks the provider.
+- The stored API keys are encrypted with `encryption.key`. If that key changes or is lost, they cannot be decrypted ("Failed to decrypt API key") and must be entered again for every project. Encrypted values only work in a database whose app uses the same `encryption.key`, so copying `projects` rows between local and live breaks the keys if the two `.env` files differ.
 
 ## Testing
 
